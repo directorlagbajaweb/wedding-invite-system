@@ -4,6 +4,7 @@ import { refresh } from "next/cache";
 import { attemptLogin, hasSession } from "@/lib/auth";
 import { inviteUrl } from "@/lib/codes";
 import { defaultAdmits, MAX_ADMITS, MIN_ADMITS, normaliseGuestType, parseAdmits, toCsv } from "@/lib/csv";
+import { BAD_EMAIL, parseEmail } from "@/lib/email";
 import { insertGuests, type NewGuest } from "@/lib/guests";
 import { parseRsvp } from "@/lib/rsvp";
 import { getSupabase, type Guest } from "@/lib/supabase";
@@ -47,6 +48,15 @@ function cleanPhone(v: unknown): string | null {
 
 const cleanType = normaliseGuestType;
 
+/** Trimmed and lowercased; blank is null. Returns undefined if it isn't a valid address. */
+function cleanEmail(v: unknown): string | null | undefined {
+  const parsed = parseEmail(v);
+  return parsed.ok ? parsed.email : undefined;
+}
+
+/** Postgres check violation: the database rejected a value (e.g. its own email check). */
+const CHECK_VIOLATION = "23514";
+
 const BAD_ADMITS = `Admits must be a whole number from ${MIN_ADMITS} to ${MAX_ADMITS}.`;
 
 /** Blank means the default for the name (2 for couples, otherwise 1). Invalid returns null. */
@@ -61,7 +71,7 @@ export async function loadGuests(): Promise<Guest[] | null> {
   if (!(await hasSession("admin"))) return null;
   const { data, error } = await getSupabase()
     .from("guests")
-    .select("id, name, phone, type, code, admits, rsvp, rsvp_message, rsvp_at, arrived_at, created_at")
+    .select("id, name, phone, email, type, code, admits, rsvp, rsvp_message, rsvp_at, arrived_at, created_at")
     .order("created_at", { ascending: true })
     .limit(2000);
   if (error) throw new Error("Could not load guests");
@@ -73,6 +83,7 @@ export async function loadGuests(): Promise<Guest[] | null> {
 export async function addGuest(input: {
   name: string;
   phone: string;
+  email?: string;
   type: string;
   admits: string | number;
 }): Promise<ActionResult<{ name: string; code: string | null; url: string | null; phone: string | null }>> {
@@ -83,9 +94,11 @@ export async function addGuest(input: {
   if (!type) return { ok: false, error: "Type must be e-invite or printed." };
   const admits = cleanAdmits(input.admits, name);
   if (admits === null) return { ok: false, error: BAD_ADMITS };
+  const email = cleanEmail(input.email);
+  if (email === undefined) return { ok: false, error: BAD_EMAIL };
 
   try {
-    const [g] = await insertGuests([{ name, phone: cleanPhone(input.phone), type, admits }]);
+    const [g] = await insertGuests([{ name, phone: cleanPhone(input.phone), email, type, admits }]);
     refresh();
     return {
       ok: true,
@@ -99,7 +112,7 @@ export async function addGuest(input: {
 /* ---------- CSV import ---------- */
 
 export async function importGuests(
-  rows: { name: string; phone: string; type: string; admits?: string | number }[],
+  rows: { name: string; phone: string; email?: string; type: string; admits?: string | number }[],
 ): Promise<ActionResult<{ inserted: number; eInvites: number; printed: number }>> {
   if (!(await hasSession("admin"))) return { ok: false, error: NOT_SIGNED_IN };
   if (!Array.isArray(rows) || rows.length === 0) return { ok: false, error: "Nothing to import." };
@@ -113,7 +126,9 @@ export async function importGuests(
     if (!type) return { ok: false, error: `"${name}" has an unknown type. Use e-invite or printed.` };
     const admits = cleanAdmits(r.admits, name);
     if (admits === null) return { ok: false, error: `"${name}": ${BAD_ADMITS}` };
-    clean.push({ name, phone: cleanPhone(r.phone), type, admits });
+    const email = cleanEmail(r.email);
+    if (email === undefined) return { ok: false, error: `"${name}": ${BAD_EMAIL}` };
+    clean.push({ name, phone: cleanPhone(r.phone), email, type, admits });
   }
   if (clean.length === 0) return { ok: false, error: "Nothing to import." };
 
@@ -141,7 +156,7 @@ export async function createSpares(count: number): Promise<ActionResult<{ create
   if (!Number.isFinite(n) || n < 1 || n > 50) return { ok: false, error: "Choose a number from 1 to 50." };
 
   try {
-    const rows: NewGuest[] = Array.from({ length: n }, () => ({ name: null, phone: null, type: "spare", admits: 1 }));
+    const rows: NewGuest[] = Array.from({ length: n }, () => ({ name: null, phone: null, email: null, type: "spare", admits: 1 }));
     const saved = await insertGuests(rows);
     refresh();
     return { ok: true, data: { created: saved.length } };
@@ -155,6 +170,7 @@ export async function assignSpare(
   name: string,
   phone: string,
   admits: string | number,
+  email: string = "",
 ): Promise<ActionResult<{ code: string; url: string; phone: string | null; name: string }>> {
   if (!(await hasSession("admin"))) return { ok: false, error: NOT_SIGNED_IN };
   const n = cleanName(name);
@@ -162,16 +178,19 @@ export async function assignSpare(
   if (!n) return { ok: false, error: "Name is required." };
   const a = cleanAdmits(admits, n);
   if (a === null) return { ok: false, error: BAD_ADMITS };
+  const e = cleanEmail(email);
+  if (e === undefined) return { ok: false, error: BAD_EMAIL };
 
   const p = cleanPhone(phone);
   const { data, error } = await getSupabase()
     .from("guests")
-    .update({ name: n, phone: p, type: "e-invite", admits: a })
+    .update({ name: n, phone: p, email: e, type: "e-invite", admits: a })
     .eq("id", id)
     .eq("type", "spare")
     .is("name", null)
     .select("code")
     .maybeSingle();
+  if (error?.code === CHECK_VIOLATION) return { ok: false, error: BAD_EMAIL };
   if (error) return { ok: false, error: "Could not assign the spare. Try again." };
   if (!data?.code) return { ok: false, error: "That spare has already been assigned." };
   refresh();
@@ -185,6 +204,18 @@ export async function updatePhone(id: string, phone: string): Promise<ActionResu
   if (!UUID.test(id)) return { ok: false, error: "Unknown guest." };
   const { error } = await getSupabase().from("guests").update({ phone: cleanPhone(phone) }).eq("id", id);
   if (error) return { ok: false, error: "Could not save the phone number." };
+  refresh();
+  return { ok: true, data: undefined };
+}
+
+export async function updateEmail(id: string, email: string): Promise<ActionResult> {
+  if (!(await hasSession("admin"))) return { ok: false, error: NOT_SIGNED_IN };
+  if (!UUID.test(id)) return { ok: false, error: "Unknown guest." };
+  const e = cleanEmail(email);
+  if (e === undefined) return { ok: false, error: BAD_EMAIL };
+  const { error } = await getSupabase().from("guests").update({ email: e }).eq("id", id);
+  if (error?.code === CHECK_VIOLATION) return { ok: false, error: BAD_EMAIL };
+  if (error) return { ok: false, error: "Could not save the email." };
   refresh();
   return { ok: true, data: undefined };
 }
@@ -277,6 +308,7 @@ export async function exportGuestsCsv(): Promise<ActionResult<string>> {
   const rows = guests.map((g) => [
     g.name ?? "",
     g.phone ?? "",
+    g.email ?? "",
     g.type,
     g.code ?? "",
     g.code ? inviteUrl(g.code) : "",
@@ -292,6 +324,7 @@ export async function exportGuestsCsv(): Promise<ActionResult<string>> {
       [
         "name",
         "phone",
+        "email",
         "type",
         "code",
         "invite_link",
@@ -304,7 +337,7 @@ export async function exportGuestsCsv(): Promise<ActionResult<string>> {
       ...rows,
       // Totals row. The name column is blank so re-importing this file skips it.
       [],
-      ["", "", "", "", "Total people", String(people), `${peopleArrived} arrived`],
+      ["", "", "", "", "", "Total people", String(people), `${peopleArrived} arrived`],
     ]),
   };
 }

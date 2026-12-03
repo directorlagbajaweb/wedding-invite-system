@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { emailInviteLink } from "@/lib/email";
 import { whatsAppLink } from "@/lib/phone";
 
 export const btnPrimary =
@@ -76,6 +77,32 @@ export function WhatsAppButton({
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className={className}>
       WhatsApp
+    </a>
+  );
+}
+
+export function EmailButton({
+  email,
+  name,
+  url,
+  className = btnSmall,
+}: {
+  email: string | null;
+  name: string;
+  url: string | null;
+  className?: string;
+}) {
+  const href = url ? emailInviteLink(email, name, url) : null;
+  if (!href) {
+    return (
+      <button type="button" disabled className={className} title={!url ? "No invite code" : "No email address"}>
+        Email
+      </button>
+    );
+  }
+  return (
+    <a href={href} className={className}>
+      Email
     </a>
   );
 }

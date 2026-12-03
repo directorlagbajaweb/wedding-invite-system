@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { MAX_ADMITS, MIN_ADMITS } from "@/lib/csv";
+import { BAD_EMAIL, parseEmail } from "@/lib/email";
 import type { Guest } from "@/lib/supabase";
 import { assignSpare, createSpares } from "./actions";
 import { btnPrimary, btnSmall, card, formatArrival, input, inviteLink, NewInviteLink, useCopy } from "./ui";
@@ -135,15 +136,20 @@ function AssignForm({
 }) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [admits, setAdmits] = useState("1");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (!parseEmail(email).ok) {
+      setError(BAD_EMAIL);
+      return;
+    }
     setPending(true);
     setError("");
-    const res = await assignSpare(id, name, phone, admits).catch(() => null);
+    const res = await assignSpare(id, name, phone, admits, email).catch(() => null);
     setPending(false);
     if (!res || !res.ok) {
       setError(res?.error ?? "Could not assign the spare.");
@@ -176,6 +182,21 @@ function AssignForm({
         value={phone}
         onChange={(e) => setPhone(e.target.value)}
         className={input}
+      />
+      <label className="sr-only" htmlFor={`as-email-${id}`}>
+        Email (optional)
+      </label>
+      <input
+        id={`as-email-${id}`}
+        type="email"
+        inputMode="email"
+        autoCapitalize="none"
+        spellCheck={false}
+        autoComplete="off"
+        placeholder="Email (optional)"
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+        className={`${input} sm:col-span-2 sm:col-start-1 sm:row-start-2`}
       />
       <label className="flex items-center gap-2 text-sm font-medium">
         Admits

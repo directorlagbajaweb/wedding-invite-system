@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { defaultAdmits, MAX_ADMITS, MIN_ADMITS, normaliseGuestType, parseAdmits, parseCsv } from "@/lib/csv";
+import { parseEmail } from "@/lib/email";
 import type { Guest } from "@/lib/supabase";
 import { importGuests } from "./actions";
 import { btnPrimary, btnSecondary, card } from "./ui";
@@ -10,6 +11,9 @@ type PreviewRow = {
   line: number;
   name: string;
   phone: string;
+  rawEmail: string;
+  /** Trimmed and lowercased; "" when blank. null when filled in but not a valid address. */
+  email: string | null;
   rawType: string;
   type: "e-invite" | "printed" | null;
   rawAdmits: string;
@@ -31,11 +35,12 @@ function buildPreview(fileName: string, text: string, existing: Guest[]): Previe
   const col = {
     name: header.indexOf("name"),
     phone: header.indexOf("phone"),
+    email: header.indexOf("email"),
     type: header.indexOf("type"),
     admits: header.indexOf("admits"),
   };
   if (col.name === -1) {
-    return "The first row must be a header with a “name” column (and optionally phone, type, admits).";
+    return "The first row must be a header with a “name” column (and optionally phone, email, type, admits).";
   }
 
   const known = new Set(existing.filter((g) => g.name).map((g) => key(g.name!)));
@@ -54,6 +59,9 @@ function buildPreview(fileName: string, text: string, existing: Guest[]): Previe
     const type = normaliseGuestType(rawType);
     const rawAdmits = get(col.admits);
     const admits = rawAdmits === "" ? defaultAdmits(name) : parseAdmits(rawAdmits);
+    const rawEmail = get(col.email);
+    const parsedEmail = parseEmail(rawEmail);
+    const email = parsedEmail.ok ? (parsedEmail.email ?? "") : null;
     const k = key(name);
     const duplicate = known.has(k) ? "existing" : seen.has(k) ? "file" : null;
     seen.add(k);
@@ -61,12 +69,14 @@ function buildPreview(fileName: string, text: string, existing: Guest[]): Previe
       line: i + 2,
       name,
       phone: get(col.phone),
+      rawEmail,
+      email,
       rawType,
       type,
       rawAdmits,
       admits,
       duplicate,
-      include: type !== null && admits !== null && duplicate === null,
+      include: valid({ type, admits, email }) && duplicate === null,
     });
   });
 
@@ -74,7 +84,9 @@ function buildPreview(fileName: string, text: string, existing: Guest[]): Previe
   return { fileName, rows, blankSkipped };
 }
 
-const importable = (r: PreviewRow) => r.include && r.type !== null && r.admits !== null;
+const valid = (r: Pick<PreviewRow, "type" | "admits" | "email">) =>
+  r.type !== null && r.admits !== null && r.email !== null;
+const importable = (r: PreviewRow) => r.include && valid(r);
 
 export function CsvImport({ existing }: { existing: Guest[] }) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -112,7 +124,7 @@ export function CsvImport({ existing }: { existing: Guest[] }) {
     setSaving(true);
     setError("");
     const res = await importGuests(
-      chosen.map((r) => ({ name: r.name, phone: r.phone, type: r.type!, admits: r.admits! })),
+      chosen.map((r) => ({ name: r.name, phone: r.phone, email: r.email!, type: r.type!, admits: r.admits! })),
     ).catch(() => null);
     setSaving(false);
     if (!res || !res.ok) {
@@ -130,6 +142,7 @@ export function CsvImport({ existing }: { existing: Guest[] }) {
   const dupes = rows.filter((r) => r.duplicate).length;
   const badType = rows.filter((r) => !r.type).length;
   const badAdmits = rows.filter((r) => r.admits === null).length;
+  const badEmail = rows.filter((r) => r.email === null).length;
   const chosenPeople = chosen.reduce((sum, r) => sum + (r.admits ?? 0), 0);
 
   return (
@@ -138,7 +151,7 @@ export function CsvImport({ existing }: { existing: Guest[] }) {
         Upload guest list (CSV)
       </h2>
       <p className="mt-1 text-sm text-muted">
-        Columns: <code>name</code>, <code>phone</code>, <code>type</code> (e-invite or printed; blank means
+        Columns: <code>name</code>, <code>phone</code>, <code>email</code> (optional), <code>type</code> (e-invite or printed; blank means
         e-invite), <code>admits</code> ({MIN_ADMITS}&ndash;{MAX_ADMITS}; blank means 2 if the name has
         &ldquo;&amp;&rdquo;, otherwise 1). You&rsquo;ll see a preview before anything is saved.
       </p>
@@ -175,17 +188,19 @@ export function CsvImport({ existing }: { existing: Guest[] }) {
               : ""}
             {dupes ? `, ${dupes} possible duplicate${dupes === 1 ? "" : "s"} (unticked)` : ""}
             {badType ? `, ${badType} with an unknown type (can’t import)` : ""}
-            {badAdmits ? `, ${badAdmits} with invalid admits (can’t import)` : ""}.
+            {badAdmits ? `, ${badAdmits} with invalid admits (can’t import)` : ""}
+            {badEmail ? `, ${badEmail} with an invalid email (can’t import)` : ""}.
           </p>
 
           <div className="mt-3 max-h-[28rem] overflow-auto rounded-xl border border-hairline bg-white">
-            <table className="w-full min-w-[720px] text-left text-sm">
+            <table className="w-full min-w-[900px] text-left text-sm">
               <thead className="sticky top-0 bg-paper text-muted">
                 <tr>
                   <th className="px-3 py-2 font-medium">Import</th>
                   <th className="px-3 py-2 font-medium">Row</th>
                   <th className="px-3 py-2 font-medium">Name</th>
                   <th className="px-3 py-2 font-medium">Phone</th>
+                  <th className="px-3 py-2 font-medium">Email</th>
                   <th className="px-3 py-2 font-medium">Type</th>
                   <th className="px-3 py-2 font-medium">Admits</th>
                   <th className="px-3 py-2 font-medium">Notes</th>
@@ -198,7 +213,7 @@ export function CsvImport({ existing }: { existing: Guest[] }) {
                       <input
                         type="checkbox"
                         checked={r.include}
-                        disabled={!r.type || r.admits === null}
+                        disabled={!valid(r)}
                         onChange={() => toggle(r.line)}
                         aria-label={`Import ${r.name}`}
                         className="h-4 w-4 accent-[#B8894F]"
@@ -207,6 +222,13 @@ export function CsvImport({ existing }: { existing: Guest[] }) {
                     <td className="px-3 py-2 tabular-nums">{r.line}</td>
                     <td className="px-3 py-2 font-medium">{r.name}</td>
                     <td className="px-3 py-2">{r.phone || <span className="text-muted">&ndash;</span>}</td>
+                    <td className="px-3 py-2 break-all">
+                      {r.email === null ? (
+                        <span className="text-warning">{r.rawEmail}</span>
+                      ) : (
+                        r.email || <span className="text-muted">&ndash;</span>
+                      )}
+                    </td>
                     <td className="px-3 py-2">{r.type ?? <span className="text-warning">{r.rawType}</span>}</td>
                     <td className="px-3 py-2 tabular-nums">
                       {r.admits ?? <span className="text-warning">{r.rawAdmits}</span>}
@@ -218,6 +240,8 @@ export function CsvImport({ existing }: { existing: Guest[] }) {
                         <span className="text-warning">
                           Invalid admits: use a whole number from {MIN_ADMITS} to {MAX_ADMITS}
                         </span>
+                      ) : r.email === null ? (
+                        <span className="text-warning">Invalid email address</span>
                       ) : r.duplicate === "existing" ? (
                         <span className="text-warning">Duplicate: already in guest list</span>
                       ) : r.duplicate === "file" ? (

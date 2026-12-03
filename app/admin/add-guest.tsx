@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { MAX_ADMITS, MIN_ADMITS } from "@/lib/csv";
+import { BAD_EMAIL, parseEmail } from "@/lib/email";
 import { addGuest } from "./actions";
 import { btnPrimary, card, input, NewInviteLink } from "./ui";
 
@@ -10,6 +11,7 @@ type Created = { name: string; code: string | null; url: string | null; phone: s
 export function AddGuest() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [type, setType] = useState<"e-invite" | "printed">("e-invite");
   const [admits, setAdmits] = useState("1");
   const [pending, setPending] = useState(false);
@@ -18,9 +20,13 @@ export function AddGuest() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (!parseEmail(email).ok) {
+      setError(BAD_EMAIL);
+      return;
+    }
     setPending(true);
     setError("");
-    const res = await addGuest({ name, phone, type, admits }).catch(() => null);
+    const res = await addGuest({ name, phone, email, type, admits }).catch(() => null);
     setPending(false);
     if (!res || !res.ok) {
       setError(res?.error ?? "Could not save the guest.");
@@ -29,6 +35,7 @@ export function AddGuest() {
     setCreated(res.data);
     setName("");
     setPhone("");
+    setEmail("");
     setAdmits("1");
   }
 
@@ -61,6 +68,23 @@ export function AddGuest() {
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
             placeholder="0803 123 4567"
+            className={`${input} mt-1`}
+            autoComplete="off"
+          />
+        </div>
+        <div>
+          <label htmlFor="ag-email" className="text-sm font-medium">
+            Email <span className="font-normal text-muted">(optional)</span>
+          </label>
+          <input
+            id="ag-email"
+            type="email"
+            inputMode="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="name@example.com"
             className={`${input} mt-1`}
             autoComplete="off"
           />

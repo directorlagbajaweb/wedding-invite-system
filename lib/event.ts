@@ -3,7 +3,7 @@ export const EVENT = {
   dateDisplay: "Saturday, 2nd January 2027",
   church: {
     label: "Church Service",
-    time: "11:00am",
+    time: "12:00pm",
     venue: "Unity Worship Centre, Plot 125 Ngozi Okonjo Iweala Way, Utako, Abuja",
   },
   reception: {

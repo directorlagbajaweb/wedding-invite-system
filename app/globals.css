@@ -344,3 +344,24 @@ body {
     transform: scaleX(0);
   }
 }
+
+/* ---------- Programme ---------- */
+
+.programme-fade {
+  animation: programme-fade 0.8s var(--ease) both;
+}
+
+@keyframes programme-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .programme-fade {
+    animation: none;
+  }
+}

@@ -1,0 +1,26 @@
+/** Reception order of events, shown on /programme. Edit here; numbering is generated. */
+export const PROGRAMME = {
+  label: "Wedding Reception",
+  date: "02 January 2027",
+  venue: "Midas Worth Garden, Jabi, Abuja",
+  heading: "Order of Reception",
+  items: [
+    "Arrival and seating of guests",
+    "Introduction of the MC",
+    "Special recognition of guests",
+    "Opening prayer",
+    "Arrival of the bride's family",
+    "Arrival of the groom's family",
+    "Grand entrance of the couple and bridal party",
+    "Chairman's speech",
+    "Couple's first dance",
+    "Couple's dance with parents",
+    "Cutting of the cake",
+    "Toast",
+    "Games",
+    "Food and refreshments",
+    "Vote of thanks",
+    "Closing prayer",
+    "Dance, Dance, Dance!",
+  ],
+} as const;
